@@ -190,13 +190,6 @@ export class RelayControl {
       };
     }
 
-    if (!isProcessRunning(lockData.pid)) {
-      return {
-        running: false,
-        lockData,
-      };
-    }
-
     if (!lockData.host || !lockData.port) {
       return {
         running: false,
@@ -204,6 +197,9 @@ export class RelayControl {
       };
     }
 
+    // Always try the health check — the relay may be running in a
+    // different process namespace (e.g. inside a Docker container)
+    // where its PID is not visible to this process.
     const { healthy, pid, nonce, workspaceRoot, version } =
       await this.checkHealth({
         host: lockData.host,
@@ -216,6 +212,28 @@ export class RelayControl {
         lockData,
       };
     }
+
+    // When the PID is not visible locally (e.g. relay runs in a
+    // container), skip PID/nonce/workspaceRoot validation — the
+    // health check is sufficient proof the relay is alive.
+    const pidLocal = isProcessRunning(lockData.pid);
+
+    if (pidLocal) {
+      // Same process namespace — validate strictly.
+      const isValid = this.isValid(
+        { pid, nonce, workspaceRoot, version },
+        lockData,
+      );
+      const isOutdated = this.isOutdated(version);
+
+      if (!isValid || isOutdated) {
+        return {
+          running: false,
+          lockData,
+        };
+      }
+    }
+    // else: PID not local (e.g. Docker). Trust the health check.
 
     return {
       running: true,
